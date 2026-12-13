@@ -149,26 +149,12 @@ class FormatInfo:
         If a @param puid is specified, only that one will be loaded.
         """
         formats = []
-        try:
-            pronom_collection = zipfile.ZipFile(self.pronom_files, "r")
+        with zipfile.ZipFile(self.pronom_files, "r") as pronom_collection:
             for item in pronom_collection.infolist():
-                try:
-                    stream = pronom_collection.open(item)
-                    # Work is done here!
+                with pronom_collection.open(item) as stream:
                     format_ = self.parse_pronom_xml(stream, puid_filter)
                     if format_ is not None:
                         formats.append(format_)
-                finally:
-                    stream.close()
-        finally:
-            try:
-                pronom_collection.close()
-            except Exception as e:
-                print(
-                    "An error occured loading '{0}' (exception: {1})".format(self.pronom_files, e),
-                    file=sys.stderr,
-                )
-                sys.exit()
         # Replace the formatID with puids in has_priority_over
         if puid_filter is None:
             id_map = {}
@@ -338,9 +324,8 @@ class FormatInfo:
                     # And calculate the checksum of this resource:
                     m = hashlib.md5()
                     try:
-                        sock = urlopen(url, timeout=HTTP_TIMEOUT_SECONDS)
-                        m.update(sock.read())
-                        sock.close()
+                        with urlopen(url, timeout=HTTP_TIMEOUT_SECONDS) as sock:
+                            m.update(sock.read())
                     except RedirectSchemeError as err:
                         sys.stderr.write(f"Skipping the checksum of {url!r}: {err.reason}\n")
                         continue
@@ -792,7 +777,10 @@ def run(input_file=None, output_file=None, puid=None):
         output_file = versions.get_signature_file()
 
     info = FormatInfo(input_file)
-    info.load_pronom_xml(puid)
+    try:
+        info.load_pronom_xml(puid)
+    except (OSError, zipfile.BadZipFile) as err:
+        sys.exit(f"Could not read {input_file}: {err}")
     info.save(output_file)
     print(
         "Converted {0} PRONOM formats to FIDO signatures".format(len(info.formats)),

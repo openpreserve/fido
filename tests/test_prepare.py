@@ -2,6 +2,9 @@ import http.client
 import os
 import re
 import socket
+import subprocess
+import sys
+import zipfile
 from types import SimpleNamespace
 from xml.etree import ElementTree as XET
 import hashlib
@@ -191,6 +194,30 @@ def test_run_uses_default_versions_and_calls_formatinfo(monkeypatch, capsys):
     assert "Converted 2 PRONOM formats" in captured.err
 
 
+@pytest.mark.parametrize(
+    ("contents", "reason"),
+    [(None, "[Errno 2]"), (b"not a zip", "File is not a zip file")],
+    ids=["missing", "invalid"],
+)
+def test_prepare_fails_for_unreadable_zip(tmp_path, contents, reason):
+    source = tmp_path / "pronom.zip"
+    output = tmp_path / "formats.xml"
+    if contents is not None:
+        source.write_bytes(contents)
+
+    result = subprocess.run(
+        [sys.executable, "-m", "fido.pronom.prepare", "-input", source, "-output", output],
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 1, result.stderr
+    assert str(source) in result.stderr
+    assert reason in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not output.exists()
+
+
 def test_main_parses_args_and_dispatches(monkeypatch):
     calls = {}
 
@@ -206,30 +233,32 @@ def test_main_parses_args_and_dispatches(monkeypatch):
     assert calls == {"input_file": "a.zip", "output_file": "b.xml", "puid": "fmt/99"}
 
 
+def _pronom_zip(*names):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        for name in names:
+            archive.writestr(name, b"")
+    data.seek(0)
+    return data
+
+
+def test_load_pronom_xml_preserves_member_open_error(monkeypatch):
+    info = prepare.FormatInfo(_pronom_zip("one.xml"))
+
+    def fail_open(self, item):
+        raise OSError("cannot open member")
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", fail_open)
+    with pytest.raises(OSError, match="cannot open member"):
+        info.load_pronom_xml()
+
+
 def test_load_pronom_xml_rewrites_priority_ids(monkeypatch):
-    class DummyStream:
-        def close(self):
-            return None
-
-    class DummyZip:
-        def __init__(self, *_args, **_kwargs):
-            self.items = ["one.xml", "two.xml"]
-
-        def infolist(self):
-            return list(self.items)
-
-        def open(self, _item):
-            return DummyStream()
-
-        def close(self):
-            return None
-
     format_one = _make_format_element("fmt/1", "100", "200")
     format_two = _make_format_element("fmt/2", "200")
     parsed = [format_one, format_two]
 
-    info = prepare.FormatInfo("dummy.zip")
-    monkeypatch.setattr(prepare.zipfile, "ZipFile", DummyZip)
+    info = prepare.FormatInfo(_pronom_zip("one.xml", "two.xml"))
     monkeypatch.setattr(info, "parse_pronom_xml", lambda _stream, _puid: parsed.pop(0))
     monkeypatch.setattr(info, "_sort_formats", lambda formats: formats)
 
@@ -326,15 +355,8 @@ def _tna(tag):
 def test_parse_pronom_xml_extracts_core_fields(monkeypatch):
     payload = b"checksum-data"
 
-    class DummySock:
-        def read(self):
-            return payload
-
-        def close(self):
-            return None
-
     info = prepare.FormatInfo("dummy.zip")
-    monkeypatch.setattr(prepare, "urlopen", lambda _url, **_kwargs: DummySock())
+    monkeypatch.setattr(prepare, "urlopen", lambda _url, **_kwargs: io.BytesIO(payload))
 
     result = info.parse_pronom_xml(io.BytesIO(_minimal_pronom_xml()))
 
@@ -456,26 +478,8 @@ def test_convert_to_regex_paren_raises_on_illegal_char():
 
 
 def test_load_pronom_xml_reports_unmapped_priority(monkeypatch, capsys):
-    class DummyStream:
-        def close(self):
-            return None
-
-    class DummyZip:
-        def __init__(self, *_args, **_kwargs):
-            self.items = ["one.xml"]
-
-        def infolist(self):
-            return list(self.items)
-
-        def open(self, _item):
-            return DummyStream()
-
-        def close(self):
-            return None
-
-    info = prepare.FormatInfo("dummy.zip")
+    info = prepare.FormatInfo(_pronom_zip("one.xml"))
     fmt = _make_format_element("fmt/1", "100", priority_over="999")
-    monkeypatch.setattr(prepare.zipfile, "ZipFile", DummyZip)
     monkeypatch.setattr(info, "parse_pronom_xml", lambda _stream, _puid: fmt)
     monkeypatch.setattr(info, "_sort_formats", lambda formats: formats)
 
@@ -484,29 +488,16 @@ def test_load_pronom_xml_reports_unmapped_priority(monkeypatch, capsys):
     assert "Error looking up priority over PRONOM ID 999" in capsys.readouterr().err
 
 
-def test_load_pronom_xml_exits_when_zip_close_fails(monkeypatch):
-    class DummyStream:
-        def close(self):
-            return None
+def test_load_pronom_xml_propagates_zip_close_error(monkeypatch):
+    @contextlib.contextmanager
+    def failing_zip(*args):
+        yield SimpleNamespace(infolist=lambda: [])
+        raise RuntimeError("close failed")
 
-    class DummyZip:
-        def __init__(self, *_args, **_kwargs):
-            self.items = ["one.xml"]
-
-        def infolist(self):
-            return list(self.items)
-
-        def open(self, _item):
-            return DummyStream()
-
-        def close(self):
-            raise RuntimeError("close failed")
-
+    monkeypatch.setattr(zipfile, "ZipFile", failing_zip)
     info = prepare.FormatInfo("dummy.zip")
-    monkeypatch.setattr(prepare.zipfile, "ZipFile", DummyZip)
-    monkeypatch.setattr(info, "parse_pronom_xml", lambda _stream, _puid: None)
 
-    with pytest.raises(SystemExit):
+    with pytest.raises(RuntimeError, match="close failed"):
         info.load_pronom_xml()
 
 
@@ -821,6 +812,21 @@ def test_parse_pronom_xml_reference_file_unreachable_continues(monkeypatch, caps
     assert checksum is not None
     assert checksum.text in (None, "")
     assert "Error loading resource" in capsys.readouterr().err
+
+
+def test_parse_pronom_xml_closes_reference_file_on_read_error(monkeypatch):
+    class IncompleteResponse(io.BytesIO):
+        def read(self):
+            raise http.client.IncompleteRead(b"partial")
+
+    response = IncompleteResponse()
+    monkeypatch.setattr(prepare, "urlopen", lambda _url, **_kwargs: response)
+    info = prepare.FormatInfo("dummy.zip")
+
+    result = info.parse_pronom_xml(io.BytesIO(_minimal_pronom_xml()))
+
+    assert response.closed
+    assert result.find("details/example_file/checksum").text == ""
 
 
 def test_parse_pronom_xml_reference_file_fetch_sets_a_timeout(monkeypatch):
