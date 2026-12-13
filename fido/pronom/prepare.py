@@ -7,6 +7,7 @@ import hashlib
 import http.client
 import sys
 import zipfile
+import zlib
 from argparse import ArgumentParser
 from io import StringIO
 from urllib.error import HTTPError, URLError
@@ -779,7 +780,7 @@ def run(input_file=None, output_file=None, puid=None):
     info = FormatInfo(input_file)
     try:
         info.load_pronom_xml(puid)
-    except (OSError, zipfile.BadZipFile) as err:
+    except (OSError, zipfile.BadZipFile, zlib.error) as err:
         sys.exit(f"Could not read {input_file}: {err}")
     info.save(output_file)
     print(

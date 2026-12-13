@@ -2,7 +2,7 @@ import http.client
 import os
 import re
 import socket
-import subprocess
+import subprocess  # nosec B404  # CLI exit-code test runs sys.executable -m fido.pronom.prepare
 import sys
 import zipfile
 from types import SimpleNamespace
@@ -194,10 +194,24 @@ def test_run_uses_default_versions_and_calls_formatinfo(monkeypatch, capsys):
     assert "Converted 2 PRONOM formats" in captured.err
 
 
+def _corrupt_deflated_zip():
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("one.xml", b"<root/>")
+    raw = bytearray(data.getvalue())
+    # Local file header is 30 bytes followed by the member name ("one.xml").
+    raw[30 + len(b"one.xml")] ^= 0x04
+    return bytes(raw)
+
+
 @pytest.mark.parametrize(
     ("contents", "reason"),
-    [(None, "[Errno 2]"), (b"not a zip", "File is not a zip file")],
-    ids=["missing", "invalid"],
+    [
+        (None, "[Errno 2]"),
+        (b"not a zip", "File is not a zip file"),
+        (_corrupt_deflated_zip(), "while decompressing data"),
+    ],
+    ids=["missing", "invalid", "corrupt_deflate"],
 )
 def test_prepare_fails_for_unreadable_zip(tmp_path, contents, reason):
     source = tmp_path / "pronom.zip"
@@ -205,7 +219,7 @@ def test_prepare_fails_for_unreadable_zip(tmp_path, contents, reason):
     if contents is not None:
         source.write_bytes(contents)
 
-    result = subprocess.run(
+    result = subprocess.run(  # nosec B603  # fixed module invocation with tmp_path arguments
         [sys.executable, "-m", "fido.pronom.prepare", "-input", source, "-output", output],
         capture_output=True,
         text=True,
