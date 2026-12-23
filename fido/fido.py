@@ -501,6 +501,8 @@ class Fido:
                 self.current_file = "STDIN"
             self.handle_matches(self.current_file, matches, timer.duration(), "extension")
         else:
+            if os.name == "nt" and filename is not None:
+                self.current_file = filename
             self.handle_matches(self.current_file, [], timer.duration(), "fail")
 
     def container_type(self, matches):

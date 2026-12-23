@@ -564,6 +564,17 @@ def test_main_noextension_uses_nomatchprintf_for_stdin(monkeypatch, capsys, payl
     assert capsys.readouterr().out == f"STDIN {len(payload)} fail\n"
 
 
+@pytest.mark.parametrize("payload", [UNRECOGNISED_BYTES, b""], ids=["unknown", "empty"])
+def test_main_noextension_preserves_supplied_windows_stdin_filename(monkeypatch, capsys, payload):
+    monkeypatch.setattr(fido_mod, "os", SimpleNamespace(name="nt", path=fido_mod.os.path))
+    monkeypatch.setattr(fido_mod.sys, "stdin", _text_stdin(payload))
+
+    _run_main(monkeypatch, "-q", "-noextension", "-filename", "scan 01.png", "-")
+
+    row, = csv.reader(io.StringIO(capsys.readouterr().out))
+    assert (row[0], row[2], int(row[5]), row[6], row[8]) == ("KO", "", len(payload), "scan 01.png", "fail")
+
+
 def test_noextension_reports_unidentified_zip_member(tmp_path):
     archive = tmp_path / "ordinary.zip"
     with fido_mod.zipfile.ZipFile(archive, "w") as output:
