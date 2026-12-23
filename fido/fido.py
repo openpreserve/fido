@@ -51,6 +51,11 @@ PRONOM is available from http://www.nationalarchives.gov.uk/pronom/""",
 }
 
 
+def _double_quotes(value):
+    """Double the quote characters in a value written inside a quoted CSV field."""
+    return value.replace('"', '""') if isinstance(value, str) else value
+
+
 class Fido:
     """Main FIDO application class."""
 
@@ -300,13 +305,16 @@ class Fido:
         obj.time = int(delta_t * 1000)
         obj.filesize = self.current_filesize
         obj.matchtype = matchtype
+        # Only the default templates are known to be CSV, so user templates get the raw values.
+        match_quote = _double_quotes if self.printmatch == defaults["printmatch"] else lambda value: value
+        nomatch_quote = _double_quotes if self.printnomatch == defaults["printnomatch"] else lambda value: value
         if len(matches) == 0:
             sys.stdout.write(
                 self.printnomatch
                 % {
                     "info.time": obj.time,
                     "info.filesize": obj.filesize,
-                    "info.filename": obj.filename,
+                    "info.filename": nomatch_quote(obj.filename),
                     "info.count": obj.count,
                     "info.matchtype": "fail",
                 }
@@ -332,12 +340,12 @@ class Fido:
                 % {
                     "info.time": obj.time,
                     "info.puid": obj.puid,
-                    "info.formatname": obj.formatname,
-                    "info.signaturename": obj.signaturename,
+                    "info.formatname": match_quote(obj.formatname),
+                    "info.signaturename": match_quote(obj.signaturename),
                     "info.filesize": obj.filesize,
-                    "info.filename": obj.filename,
-                    "info.mimetype": obj.mimetype,
-                    "info.matchtype": obj.matchtype,
+                    "info.filename": match_quote(obj.filename),
+                    "info.mimetype": match_quote(obj.mimetype),
+                    "info.matchtype": match_quote(obj.matchtype),
                     "info.version": obj.version,
                     "info.alias": obj.alias,
                     "info.apple_uti": obj.apple_uti,
