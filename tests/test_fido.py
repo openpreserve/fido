@@ -1312,3 +1312,33 @@ def test_main_identifies_a_filename_that_is_not_valid_utf8_listed_in_a_file(monk
     rows = _identify_listed_names(monkeypatch, capsys, b"", ["-input", str(listing)])
 
     _assert_both_listed_names_identified(rows)
+
+
+def _print_one_match(tool, fullname, signature_name="Signature"):
+    element = _format_element("fmt/test")
+    element.find("name").text = 'The "Test" Format'
+    tool.current_filesize = 1
+    tool.print_matches(fullname, [(element, signature_name)], 0, "signature")
+
+
+@pytest.mark.parametrize("name", ['say "hi".gif', 'a","b.gif', 'line "one"\nline two.gif'])
+def test_default_output_keeps_quotes_inside_one_csv_field(capsys, name):
+    tool = Fido(quiet=True, format_files=[])
+    tool.puid_format_map = {}
+    _print_one_match(tool, name, 'Has "quotes" Signature')
+    tool.current_filesize = 1
+    tool.print_matches(name, [], 0)
+
+    matched, unmatched = csv.reader(io.StringIO(capsys.readouterr().out, newline=""))
+
+    assert len(matched) == len(unmatched) == 9
+    assert matched[3:5] == ['The "Test" Format', 'Has "quotes" Signature']
+    assert matched[6] == unmatched[6] == name
+
+
+def test_custom_templates_receive_unescaped_values(capsys):
+    tool = Fido(quiet=True, format_files=[], printmatch="%(info.filename)s\n", printnomatch="%(info.filename)s\n")
+    _print_one_match(tool, 'say "hi".gif')
+    tool.print_matches('say "no".bin', [], 0)
+
+    assert capsys.readouterr().out.splitlines() == ['say "hi".gif', 'say "no".bin']

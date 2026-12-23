@@ -197,6 +197,9 @@ Identify all files in the current directory and below, sending output
 into file-info.csv:
    `fido -recurse . > file-info.csv`
 
+In the default output, a quote character inside a quoted value is doubled, and a
+value may contain line breaks, so read the file with a CSV parser.
+
 Do the same as above, but also look inside of zip or tar files:
    `fido -recurse -zip . > file-info.csv`
 
