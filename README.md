@@ -43,6 +43,7 @@ optional arguments:
 * `-q`: run (more) quietly
 * `-recurse`: recurse into subdirectories
 * `-zip`: recurse into zip and tar files
+* `-noextension`: do not guess the format from the filename extension. Unidentified input files and stdin still use the no-match output (`KO` by default, customizable with `-nomatchprintf`).
 * `-nocontainer`: disable deep scan of container documents, increases speed but may reduce accuracy with big files
 * `-pronom_only`: disables loading of format extensions file, only PRONOM signatures are loaded, may reduce accuracy of results
 * `-input INPUT`: file containing a list of files to check, one per line. - means stdin

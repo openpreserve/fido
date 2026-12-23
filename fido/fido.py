@@ -393,6 +393,8 @@ class Fido:
             elif extension and (len(matches) == 0 or self.current_filesize == 0):
                 matches = self.match_extensions(filename)
                 self.handle_matches(filename, matches, timer.duration(), "extension")
+            else:
+                self.handle_matches(filename, [], timer.duration(), "fail")
             # only recurse into certain containers, like ZIP or TAR
             container = self.container_type(matches)
             # till here matey!
@@ -498,6 +500,8 @@ class Fido:
             if os.name != "nt":
                 self.current_file = "STDIN"
             self.handle_matches(self.current_file, matches, timer.duration(), "extension")
+        else:
+            self.handle_matches(self.current_file, [], timer.duration(), "fail")
 
     def container_type(self, matches):
         """
@@ -625,6 +629,8 @@ class Fido:
                     elif extension and (len(matches) == 0 or self.current_filesize == 0):
                         matches = self.match_extensions(item_name)
                         self.handle_matches(item_name, matches, timer.duration(), "extension")
+                    else:
+                        self.handle_matches(item_name, [], timer.duration(), "fail")
                     if self.container_type(matches):
                         target = tempfile.SpooledTemporaryFile(prefix="Fido")
                         with zipstream.open(item) as source:
