@@ -1,9 +1,11 @@
 import os
 import zipfile
 from io import BytesIO
+from xml.etree import ElementTree as ET
 
 import pytest
 
+from fido.fido import Fido
 from fido.package import OlePackage, Package, ZipPackage
 
 TEST_DATA_BAD_PACKAGES = os.path.normpath(
@@ -101,3 +103,41 @@ def test_ole_detect_formats_handles_ioerror(monkeypatch):
     package = OlePackage("dummy.ole", {})
 
     assert package.detect_formats() == []
+
+
+def _container_signatures(*sequences):
+    """Build a container signature document with one OLE2 signature per sequence."""
+    root = ET.Element("ContainerSignatureMapping")
+    signatures = ET.SubElement(root, "ContainerSignatures")
+    mappings = ET.SubElement(root, "FileFormatMappings")
+    for number, sequence in enumerate(sequences, 1):
+        signature = ET.SubElement(signatures, "ContainerSignature", Id=str(number), ContainerType="OLE2")
+        file_element = ET.SubElement(ET.SubElement(signature, "Files"), "File")
+        ET.SubElement(file_element, "Path").text = "Header"
+        element = file_element
+        for tag in ("BinarySignatures", "InternalSignatureCollection", "InternalSignature", "ByteSequence", "SubSequence"):
+            element = ET.SubElement(element, tag)
+        ET.SubElement(element, "Sequence").text = sequence
+        ET.SubElement(mappings, "FileFormatMapping", signatureId=str(number), Puid=f"fmt/{number}")
+    return ET.ElementTree(root)
+
+
+def test_uncompilable_container_signature_is_skipped_and_reported_once(capsys):
+    fido = Fido(quiet=True, format_files=[])
+    document = _container_signatures("'ab' (00|01) 'cd'", "'abc'")
+
+    for _ in range(2):
+        signatures = fido.extract_signatures(document, signature_type="OLE2")
+        assert Package()._process_puid_map(b"abcdef", signatures["Header"]) == ["fmt/2"]
+
+    errors = capsys.readouterr().err.splitlines()
+    assert len(errors) == 1
+    assert errors[0].startswith("FIDO: Skipping container signature 1 for fmt/1: ")
+
+
+def test_shipped_container_signatures_all_compile(capsys):
+    fido = Fido(quiet=True)
+    document = ET.parse(os.path.join(fido.conf_dir, fido.containersignature_file))
+
+    for signature_type in ("ZIP", "OLE2"):
+        assert fido.extract_signatures(document, signature_type=signature_type)
