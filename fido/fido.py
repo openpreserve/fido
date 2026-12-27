@@ -93,6 +93,7 @@ class Fido:
         self.current_pat = None
         self.current_count = 0  # Count of calls to match_formats
         self.compiled_regexes = {}
+        self.skipped_container_signatures = set()  # ids already reported as unusable
         self.externalsig = ET.XML("<signature><name>External</name></signature>")
 
     def convert_container_sequence(self, sig):
@@ -191,12 +192,19 @@ class Fido:
 
             puid = get_puid(doc, el.attrib["Id"])
             signature = format_signature_attributes(el)
+            try:
+                signature["signature"] = re.compile(signature["signature"])
+            except re.error as err:
+                if signature["id"] not in self.skipped_container_signatures:
+                    self.skipped_container_signatures.add(signature["id"])
+                    sys.stderr.write(f"FIDO: Skipping container signature {signature['id']} for {puid}: {err}\n")
+                continue
             path = signature["path"]
             if path not in signatures:
                 signatures[path] = {}
             if puid not in signatures[path]:
                 signatures[path][puid] = []
-            signatures[path][puid].append(format_signature_attributes(el))
+            signatures[path][puid].append(signature)
         return signatures
 
     def match_container(self, signature_type, klass, file, signature_file):
