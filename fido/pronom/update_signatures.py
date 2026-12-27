@@ -38,7 +38,6 @@ DEFAULTS = {
     "signatureFileName": "DROID_SignatureFile-v{0}.xml",
     "pronomZipFileName": "pronom-xml-v{0}.zip",
     "fidoSignatureVersion": "format_extensions.xml",
-    "containerVersion": "container-signature-UPDATE-ME.xml",  # container version is frozen and needs human attention before updating,
 }
 
 OPTIONS = {
@@ -243,7 +242,7 @@ def update_versions_xml(version):
     versions = get_local_versions()
     versions.pronom_version = str(version)
     versions.pronom_signature = "formats-v" + str(version) + ".xml"
-    versions.pronom_container_signature = DEFAULTS["containerVersion"]
+    # Container signatures are installed separately, so keep the configured filename.
     versions.fido_extension_signature = DEFAULTS["fidoSignatureVersion"]
     versions.update_script = __version__
     versions.write()
