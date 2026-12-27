@@ -1,5 +1,6 @@
 import importlib
 import os
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -92,7 +93,7 @@ def test_update_versions_xml_assigns_expected_values(update_signatures_module, m
     versions = SimpleNamespace(
         pronom_version=None,
         pronom_signature=None,
-        pronom_container_signature=None,
+        pronom_container_signature="custom-container.xml",
         fido_extension_signature=None,
         update_script=None,
     )
@@ -103,10 +104,23 @@ def test_update_versions_xml_assigns_expected_values(update_signatures_module, m
 
     assert versions.pronom_version == "117"
     assert versions.pronom_signature == "formats-v117.xml"
-    assert versions.pronom_container_signature == update_signatures_module.DEFAULTS["containerVersion"]
+    assert versions.pronom_container_signature == "custom-container.xml"
     assert versions.fido_extension_signature == update_signatures_module.DEFAULTS["fidoSignatureVersion"]
     assert versions.update_script == update_signatures_module.__version__
     assert calls["write"] == 1
+
+
+def test_update_versions_xml_keeps_installed_signatures(update_signatures_module, monkeypatch, tmp_path):
+    """Updating the PRONOM version must not point FIDO at a missing container file."""
+    conf_dir = shutil.copytree(update_signatures_module.CONFIG_DIR, tmp_path / "conf")
+    get_versions = update_signatures_module.get_local_versions
+    monkeypatch.setattr(update_signatures_module, "get_local_versions", lambda: get_versions(conf_dir))
+
+    update_signatures_module.update_versions_xml(get_versions(conf_dir).pronom_version)
+
+    versions = get_versions(conf_dir)
+    for filename in (versions.pronom_signature, versions.pronom_container_signature, versions.fido_extension_signature):
+        assert (conf_dir / filename).is_file()
 
 
 @pytest.mark.parametrize(
