@@ -1,9 +1,10 @@
 import os
 import zipfile
-from io import BytesIO
-from xml.etree import ElementTree as ET
+from html import escape
+from io import BytesIO, StringIO
 
 import pytest
+from defusedxml import ElementTree as ET
 
 from fido.fido import Fido
 from fido.package import OlePackage, Package, ZipPackage
@@ -107,19 +108,24 @@ def test_ole_detect_formats_handles_ioerror(monkeypatch):
 
 def _container_signatures(*sequences):
     """Build a container signature document with one OLE2 signature per sequence."""
-    root = ET.Element("ContainerSignatureMapping")
-    signatures = ET.SubElement(root, "ContainerSignatures")
-    mappings = ET.SubElement(root, "FileFormatMappings")
+    signatures = mappings = ""
     for number, sequence in enumerate(sequences, 1):
-        signature = ET.SubElement(signatures, "ContainerSignature", Id=str(number), ContainerType="OLE2")
-        file_element = ET.SubElement(ET.SubElement(signature, "Files"), "File")
-        ET.SubElement(file_element, "Path").text = "Header"
-        element = file_element
-        for tag in ("BinarySignatures", "InternalSignatureCollection", "InternalSignature", "ByteSequence", "SubSequence"):
-            element = ET.SubElement(element, tag)
-        ET.SubElement(element, "Sequence").text = sequence
-        ET.SubElement(mappings, "FileFormatMapping", signatureId=str(number), Puid=f"fmt/{number}")
-    return ET.ElementTree(root)
+        signatures += (
+            f'<ContainerSignature Id="{number}" ContainerType="OLE2"><Files><File><Path>Header</Path>'
+            "<BinarySignatures><InternalSignatureCollection><InternalSignature><ByteSequence><SubSequence>"
+            f"<Sequence>{escape(sequence)}</Sequence>"
+            "</SubSequence></ByteSequence></InternalSignature></InternalSignatureCollection></BinarySignatures>"
+            "</File></Files></ContainerSignature>"
+        )
+        mappings += f'<FileFormatMapping signatureId="{number}" Puid="fmt/{number}"/>'
+    return ET.parse(
+        StringIO(
+            "<ContainerSignatureMapping>"
+            f"<ContainerSignatures>{signatures}</ContainerSignatures>"
+            f"<FileFormatMappings>{mappings}</FileFormatMappings>"
+            "</ContainerSignatureMapping>"
+        )
+    )
 
 
 def test_uncompilable_container_signature_is_skipped_and_reported_once(capsys):
@@ -135,9 +141,28 @@ def test_uncompilable_container_signature_is_skipped_and_reported_once(capsys):
     assert errors[0].startswith("FIDO: Skipping container signature 1 for fmt/1: ")
 
 
-def test_shipped_container_signatures_all_compile(capsys):
+# Shipped container signatures whose sequences the converter does not support yet.
+UNSUPPORTED_SHIPPED_SIGNATURES = {"3120"}  # fmt/125, see issue 278
+
+
+def test_only_known_shipped_container_signatures_are_skipped():
     fido = Fido(quiet=True)
     document = ET.parse(os.path.join(fido.conf_dir, fido.containersignature_file))
 
     for signature_type in ("ZIP", "OLE2"):
-        assert fido.extract_signatures(document, signature_type=signature_type)
+        # Signatures without a byte sequence only check that a path exists, and are not extracted.
+        expected = {
+            element.attrib["Id"]
+            for element in document.getroot().iter("ContainerSignature")
+            if element.attrib["ContainerType"] == signature_type
+            and element.find("Files/File/BinarySignatures") is not None
+        }
+        extracted = {
+            signature["id"]
+            for puid_map in fido.extract_signatures(document, signature_type=signature_type).values()
+            for signatures in puid_map.values()
+            for signature in signatures
+        }
+        assert expected
+        assert extracted == expected - UNSUPPORTED_SHIPPED_SIGNATURES
+    assert fido.skipped_container_signatures == UNSUPPORTED_SHIPPED_SIGNATURES
