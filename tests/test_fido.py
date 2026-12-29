@@ -1325,7 +1325,10 @@ def test_main_confdir_follows_a_symlink_before_a_parent_reference(monkeypatch, t
     (config / "current").mkdir()
     work = tmp_path / "work"
     work.mkdir()
-    (work / "link").symlink_to(config / "current")
+    try:
+        (work / "link").symlink_to(config / "current")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks cannot be created here")
     conf_dir = str(work / "link" / "..")
 
     gif = tmp_path / "real.gif"
