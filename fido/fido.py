@@ -77,7 +77,8 @@ class Fido:
         self.handle_matches = self.print_matches if handle_matches is None else handle_matches
         self.zip = zip
         self.nocontainer = nocontainer
-        self.conf_dir = conf_dir
+        # Follow symlinks before "..", as the OS does when it opens versions.xml.
+        self.conf_dir = os.path.realpath(conf_dir)
         self.format_files = defaults["format_files"] if format_files is None else format_files
         self.containersignature_file = defaults["containersignature_file"]
         self.formats = []
@@ -85,7 +86,7 @@ class Fido:
         self.puid_has_priority_over_map = {}
         # load signatures
         for xml_file in self.format_files:
-            self.load_fido_xml(os.path.join(os.path.abspath(self.conf_dir), xml_file))
+            self.load_fido_xml(os.path.join(self.conf_dir, xml_file))
         self.current_file = ""
         self.current_filesize = 0
         self.current_format = None
@@ -374,7 +375,7 @@ class Fido:
             matches = self.match_formats(bofbuffer, eofbuffer)
             container_type = self.container_type(matches)
             if not self.nocontainer and container_type in ("zip", "ole"):
-                container_file = ET.parse(os.path.join(os.path.abspath(self.conf_dir), self.containersignature_file))
+                container_file = ET.parse(os.path.join(self.conf_dir, self.containersignature_file))
                 if container_type == "zip":
                     container_matches = self.match_container("ZIP", ZipPackage, filename, container_file)
                 else:
