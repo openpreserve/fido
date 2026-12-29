@@ -4,7 +4,9 @@
 import csv
 import errno
 import io
+import shutil
 import struct
+import zipfile
 import zlib
 from xml.etree import ElementTree as XET
 from time import sleep
@@ -13,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 import fido.fido as fido_mod
+from fido import CONFIG_DIR
 from fido.fido import Fido
 from fido.utils.timer import PerfTimer
 
@@ -1312,3 +1315,27 @@ def test_main_identifies_a_filename_that_is_not_valid_utf8_listed_in_a_file(monk
     rows = _identify_listed_names(monkeypatch, capsys, b"", ["-input", str(listing)])
 
     _assert_both_listed_names_identified(rows)
+
+
+@pytest.mark.skipif(not hasattr(fido_mod.os, "symlink") or fido_mod.os.name == "nt", reason="needs POSIX symlinks")
+def test_main_confdir_follows_a_symlink_before_a_parent_reference(monkeypatch, tmp_path, capsys):
+    """Read every signature file from the directory the OS opens, for signature and container matches."""
+    config = tmp_path / "srv" / "config"
+    shutil.copytree(CONFIG_DIR, config)
+    (config / "current").mkdir()
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "link").symlink_to(config / "current")
+    conf_dir = str(work / "link" / "..")
+
+    gif = tmp_path / "real.gif"
+    gif.write_bytes(b"GIF89a\x01\x00\x01\x00\x00\x00\x00;")
+    docx = tmp_path / "sample.docx"
+    content_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
+    with zipfile.ZipFile(docx, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", f'<Override PartName="/word/document.xml" ContentType="{content_type}"/>')
+
+    _run_main(monkeypatch, "-q", "-confdir", conf_dir, str(gif), str(docx))
+
+    rows = list(csv.reader(io.StringIO(capsys.readouterr().out)))
+    assert [(row[2], row[8]) for row in rows] == [("fmt/4", "signature"), ("fmt/412", "container")]
